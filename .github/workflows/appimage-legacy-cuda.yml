@@ -1,0 +1,192 @@
+name: Build AppImage (Legacy CUDA Driver API)
+
+on:
+  push:
+    branches:
+      - legacy-cuda-driver-api
+  workflow_dispatch:
+    inputs:
+      ptx_arch:
+        description: 'Target CUDA PTX architecture (e.g. sm_30 for Kepler, sm_50 for Maxwell+)'
+        required: false
+        default: 'sm_30'
+        type: string
+      ptx_isa:
+        description: 'PTX ISA feature level for Clang NVPTX (e.g. ptx60 for driver 470+)'
+        required: false
+        default: 'ptx60'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  appimage-x86_64:
+    name: AppImage x86_64 (${{ inputs.ptx_arch || 'sm_30' }})
+    runs-on: ubuntu-22.04
+    env:
+      APP_ID: dev.lizardbyte.app.Sunshine
+      M_ARCH: x86_64
+      PTX_ARCH: ${{ inputs.ptx_arch || 'sm_30' }}
+      PTX_ISA: ${{ inputs.ptx_isa || 'ptx60' }}
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y software-properties-common
+          sudo add-apt-repository universe -y
+          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            clang \
+            desktop-file-utils \
+            file \
+            gcc-14 \
+            g++-14 \
+            git \
+            glslang-tools \
+            libcap-dev \
+            libcurl4-openssl-dev \
+            libdrm-dev \
+            libevdev-dev \
+            libfuse2 \
+            libgbm-dev \
+            libgl-dev \
+            libminiupnpc-dev \
+            libnuma-dev \
+            libopus-dev \
+            libpipewire-0.3-dev \
+            libpulse-dev \
+            libqt6svg6-dev \
+            libssl-dev \
+            libsystemd-dev \
+            libudev-dev \
+            libva-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb-dri3-dev \
+            libxcb-shm0-dev \
+            libxcb-xfixes0-dev \
+            libxcb1-dev \
+            libxfixes-dev \
+            libxrandr-dev \
+            libxtst-dev \
+            ninja-build \
+            pkg-config \
+            python3-jinja2 \
+            qt6-base-dev \
+            wget
+
+      - name: Install CMake 4.3.0
+        run: |
+          wget -q "https://github.com/Kitware/CMake/releases/download/v4.3.0/cmake-4.3.0-linux-x86_64.sh" -O /tmp/cmake.sh
+          sudo sh /tmp/cmake.sh --skip-license --prefix=/usr/local
+          rm -f /tmp/cmake.sh
+          cmake --version
+
+      - name: Configure Sunshine
+        env:
+          BRANCH: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_TESTS=OFF \
+            -DSUNSHINE_ASSETS_DIR=share/sunshine \
+            -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
+            -DSUNSHINE_BUILD_APPIMAGE=ON \
+            -DSUNSHINE_ENABLE_CUDA=OFF \
+            -DSUNSHINE_ENABLE_CUDA_DRIVER_API=ON \
+            -DSUNSHINE_CUDA_PTX_ARCH="${PTX_ARCH}" \
+            -DSUNSHINE_CUDA_PTX_ISA="${PTX_ISA}" \
+            -DSUNSHINE_ENABLE_DRM=ON \
+            -DSUNSHINE_ENABLE_KWIN=ON \
+            -DSUNSHINE_ENABLE_PORTAL=ON \
+            -DSUNSHINE_ENABLE_VAAPI=ON \
+            -DSUNSHINE_ENABLE_VULKAN=ON \
+            -DSUNSHINE_ENABLE_WAYLAND=ON \
+            -DSUNSHINE_ENABLE_X11=ON \
+            -DSUNSHINE_ENABLE_TRAY=ON
+
+      - name: Build Sunshine
+        run: cmake --build build --parallel
+
+      - name: Verify no CUDA runtime linkage
+        run: |
+          readelf -d build/sunshine
+          if readelf -d build/sunshine | grep -iE 'libcudart|libcuda\.so'; then
+            echo "ERROR: sunshine unexpectedly linked CUDA runtime/driver directly"
+            exit 1
+          fi
+
+      - name: Package AppImage
+        working-directory: build
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          QMAKE: /usr/lib/qt6/bin/qmake
+          EXTRA_QT_MODULES: 'svg;'
+        run: |
+          mkdir -p ../artifacts
+          DESTDIR=AppDir cmake --install .
+
+          cp -f ../packaging/linux/AppImage/AppRun ./AppDir/
+          chmod +x ./AppDir/AppRun
+
+          LINUXDEPLOY_GH="https://github.com/linuxdeploy/linuxdeploy"
+          wget -q "${LINUXDEPLOY_GH}/releases/download/continuous/linuxdeploy-${M_ARCH}.AppImage"
+          chmod +x "linuxdeploy-${M_ARCH}.AppImage"
+
+          wget -q "${LINUXDEPLOY_GH}-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${M_ARCH}.AppImage"
+          chmod +x "linuxdeploy-plugin-qt-${M_ARCH}.AppImage"
+
+          "./linuxdeploy-${M_ARCH}.AppImage" \
+            --appdir ./AppDir \
+            --plugin qt \
+            --executable ./sunshine \
+            --exclude-library 'libva.so*' \
+            --exclude-library 'libva-*.so*' \
+            --icon-file ../sunshine.png \
+            --desktop-file "./${APP_ID}.desktop" \
+            --output appimage
+
+          # Ensure host libva stays unbundled
+          test -z "$(find ./AppDir \( -name 'libva.so*' -o -name 'libva-*.so*' \) -print -quit)"
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          OUT_NAME="Sunshine-legacy-cuda-${PTX_ARCH}-${SHORT_SHA}-${M_ARCH}.AppImage"
+          mv Sunshine*.AppImage "../artifacts/${OUT_NAME}"
+          chmod +x "../artifacts/${OUT_NAME}"
+          ls -lh "../artifacts/${OUT_NAME}"
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sunshine-legacy-cuda-${{ env.PTX_ARCH }}-x86_64-AppImage
+          path: artifacts/*.AppImage
+          if-no-files-found: error
