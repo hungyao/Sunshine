@@ -18,7 +18,71 @@ endif()
 
 # cuda
 set(CUDA_FOUND OFF)
-if(${SUNSHINE_ENABLE_CUDA})
+set(CUDA_USE_DRIVER_API OFF)
+if(${SUNSHINE_ENABLE_CUDA_DRIVER_API})
+    find_program(CUDA_PTX_CLANG NAMES clang++ clang++-18 clang++-19 clang++-17)
+    find_program(CUDA_PTX_NVCC NAMES nvcc)
+
+    if(NOT CUDA_PTX_CLANG AND NOT CUDA_PTX_NVCC)
+        message(FATAL_ERROR
+                "SUNSHINE_ENABLE_CUDA_DRIVER_API requires either clang++ (NVPTX backend) or nvcc to compile cuda_kernels.cu to PTX.")
+    endif()
+
+    set(CUDA_FOUND ON)
+    set(CUDA_USE_DRIVER_API ON)
+
+    set(CUDA_PTX_DIR "${CMAKE_BINARY_DIR}/generated-src/cuda_kernels")
+    set(CUDA_PTX_SOURCE "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_kernels.cu")
+    set(CUDA_PTX_COLOR_HEADER "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_color.h")
+    set(CUDA_PTX_FILE "${CUDA_PTX_DIR}/cuda_kernels.ptx")
+    set(CUDA_PTX_INC "${CUDA_PTX_DIR}/cuda_kernels.ptx.inc")
+    file(MAKE_DIRECTORY "${CUDA_PTX_DIR}")
+
+    if(CUDA_PTX_CLANG)
+        message(STATUS "CUDA Driver API PTX compiler: ${CUDA_PTX_CLANG} (arch=${SUNSHINE_CUDA_PTX_ARCH}, isa=${SUNSHINE_CUDA_PTX_ISA})")
+        add_custom_command(
+                OUTPUT "${CUDA_PTX_FILE}"
+                COMMAND "${CUDA_PTX_CLANG}"
+                        -x cuda --cuda-device-only -nocudalib -nocudainc
+                        "--cuda-gpu-arch=${SUNSHINE_CUDA_PTX_ARCH}"
+                        -Xclang -target-feature -Xclang "+${SUNSHINE_CUDA_PTX_ISA}"
+                        -O3 -S -std=c++17
+                        "-I${CMAKE_SOURCE_DIR}/src/platform/linux"
+                        "${CUDA_PTX_SOURCE}"
+                        -o "${CUDA_PTX_FILE}"
+                DEPENDS "${CUDA_PTX_SOURCE}" "${CUDA_PTX_COLOR_HEADER}"
+                COMMENT "Compiling CUDA kernels to PTX with Clang (${SUNSHINE_CUDA_PTX_ARCH})"
+                VERBATIM)
+    else()
+        string(REPLACE "sm_" "compute_" CUDA_PTX_COMPUTE_ARCH "${SUNSHINE_CUDA_PTX_ARCH}")
+        message(STATUS "CUDA Driver API PTX compiler: ${CUDA_PTX_NVCC} (arch=${CUDA_PTX_COMPUTE_ARCH})")
+        add_custom_command(
+                OUTPUT "${CUDA_PTX_FILE}"
+                COMMAND "${CUDA_PTX_NVCC}"
+                        --ptx "-arch=${CUDA_PTX_COMPUTE_ARCH}"
+                        -O3 -std=c++17
+                        "-I${CMAKE_SOURCE_DIR}/src/platform/linux"
+                        "-I${CMAKE_SOURCE_DIR}/third-party"
+                        "${CUDA_PTX_SOURCE}"
+                        -o "${CUDA_PTX_FILE}"
+                DEPENDS "${CUDA_PTX_SOURCE}" "${CUDA_PTX_COLOR_HEADER}"
+                COMMENT "Compiling CUDA kernels to PTX with nvcc (${CUDA_PTX_COMPUTE_ARCH})"
+                VERBATIM)
+    endif()
+
+    add_custom_command(
+            OUTPUT "${CUDA_PTX_INC}"
+            COMMAND ${CMAKE_COMMAND} "-DPTX_FILE=${CUDA_PTX_FILE}" "-DOUT_FILE=${CUDA_PTX_INC}"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/scripts/ptx_to_c.cmake"
+            DEPENDS "${CUDA_PTX_FILE}"
+            COMMENT "Generating C include from cuda_kernels.ptx"
+            VERBATIM)
+
+    add_custom_target(cuda_ptx_kernels
+            DEPENDS "${CUDA_PTX_INC}"
+            COMMENT "CUDA PTX kernel generation")
+    set(SUNSHINE_TARGET_DEPENDENCIES ${SUNSHINE_TARGET_DEPENDENCIES} cuda_ptx_kernels)
+elseif(${SUNSHINE_ENABLE_CUDA})
     include(CheckLanguage)
     check_language(CUDA)
 
@@ -71,13 +135,23 @@ if(${SUNSHINE_ENABLE_CUDA})
 endif()
 if(CUDA_FOUND)
     include_directories(SYSTEM "${CMAKE_SOURCE_DIR}/third-party/nvfbc")
-    list(APPEND PLATFORM_TARGET_FILES
-            "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.h"
-            "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_color.h"
-            "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_gl_textures.h"
-            "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.cu"
-            "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.cpp"
-            "${CMAKE_SOURCE_DIR}/third-party/nvfbc/NvFBC.h")
+    if(CUDA_USE_DRIVER_API)
+        list(APPEND PLATFORM_TARGET_FILES
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.h"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_color.h"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_gl_textures.h"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_driver.cpp"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.cpp"
+                "${CMAKE_SOURCE_DIR}/third-party/nvfbc/NvFBC.h")
+    else()
+        list(APPEND PLATFORM_TARGET_FILES
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.h"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_color.h"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda_gl_textures.h"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.cu"
+                "${CMAKE_SOURCE_DIR}/src/platform/linux/cuda.cpp"
+                "${CMAKE_SOURCE_DIR}/third-party/nvfbc/NvFBC.h")
+    endif()
 
     add_compile_definitions(SUNSHINE_BUILD_CUDA)
 endif()

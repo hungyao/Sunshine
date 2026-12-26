@@ -210,6 +210,10 @@ namespace cuda {
     });
   }
 
+  const ::CudaFunctions *driver_functions() {
+    return cdf.get();
+  }
+
   /**
    * @brief CUDA encode device that imports captured frames into CUDA memory.
    */
@@ -1684,12 +1688,21 @@ namespace cuda {
         int streamedMonitor = -1;
         if (!display_name.empty()) {
           if (status_params->bXRandRAvailable) {
-            auto monitor_nr = util::from_view(display_name);
+            for (std::uint32_t i = 0; i < status_params->dwOutputNum; ++i) {
+              if (display_name == status_params->outputs[i].name) {
+                streamedMonitor = static_cast<int>(i);
+                break;
+              }
+            }
 
-            if (monitor_nr < 0 || monitor_nr >= status_params->dwOutputNum) {
-              BOOST_LOG(warning) << "Can't stream monitor ["sv << monitor_nr << "], valid output indices are [0, "sv << status_params->dwOutputNum << "), defaulting to virtual desktop"sv;
-            } else {
-              streamedMonitor = monitor_nr;
+            if (streamedMonitor == -1) {
+              auto monitor_nr = util::from_view(display_name);
+
+              if (monitor_nr < 0 || monitor_nr >= status_params->dwOutputNum) {
+                BOOST_LOG(warning) << "Can't stream monitor ["sv << monitor_nr << "], valid output indices are [0, "sv << status_params->dwOutputNum << "), defaulting to virtual desktop"sv;
+              } else {
+                streamedMonitor = monitor_nr;
+              }
             }
           } else {
             BOOST_LOG(warning) << "XrandR not available, streaming entire virtual desktop"sv;
@@ -2002,7 +2015,11 @@ namespace platf {
       BOOST_LOG(debug) << "  Name: "sv << output.name;
       BOOST_LOG(info) << "  Resolution: "sv << output.trackedBox.w << 'x' << output.trackedBox.h;
       BOOST_LOG(info) << "  Offset: "sv << output.trackedBox.x << 'x' << output.trackedBox.y;
-      display_names.emplace_back(std::to_string(x));
+      if (output.name[0] != '\0') {
+        display_names.emplace_back(output.name);
+      } else {
+        display_names.emplace_back(std::to_string(x));
+      }
     }
 
     if (cuda::nvfbc::should_offer_virtual_desktop(status_params->dwOutputNum, status_params->bIsCapturePossible, status_params->screenSize.w, status_params->screenSize.h)) {

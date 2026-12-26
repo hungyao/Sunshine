@@ -88,6 +88,12 @@ elseif(UNIX)  # Linux
     # Linux capture methods
     option(SUNSHINE_ENABLE_CUDA
             "Enable cuda specific code." ON)
+    option(SUNSHINE_ENABLE_CUDA_DRIVER_API
+            "Use pure CUDA Driver API (ffnvcodec) with build-time PTX instead of libcudart." OFF)
+    set(SUNSHINE_CUDA_PTX_ARCH "sm_50"
+            CACHE STRING "Target GPU architecture for CUDA Driver API PTX compilation (e.g. sm_30, sm_50, sm_75).")
+    set(SUNSHINE_CUDA_PTX_ISA "ptx60"
+            CACHE STRING "PTX ISA feature level for Clang NVPTX compilation (e.g. ptx60).")
     option(SUNSHINE_ENABLE_DRM
             "Enable KMS grab if available." ON)
     option(SUNSHINE_ENABLE_VAAPI

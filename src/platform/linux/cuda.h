@@ -529,6 +529,11 @@ namespace cuda {
   int init();
 
   /**
+   * @brief Return the loaded CUDA driver function table, or nullptr if `init()` has not succeeded yet.
+   */
+  const ::CudaFunctions *driver_functions();
+
+  /**
    * @brief Fill a CUDA function table the way `cuda_load_functions` does.
    */
   using function_table_loader_t = std::function<int(CudaFunctions **table)>;

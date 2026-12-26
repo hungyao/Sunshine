@@ -7,7 +7,7 @@
 // standard includes
 #include <cstdint>
 
-#if defined(__CUDACC__)
+#if defined(__CUDACC__) || defined(__CUDA_ARCH__)
   #define SUNSHINE_CUDA_HOST_DEVICE __host__ __device__
 #else
   #define SUNSHINE_CUDA_HOST_DEVICE
